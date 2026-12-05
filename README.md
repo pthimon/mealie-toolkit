@@ -127,15 +127,13 @@ menu has no room for custom links, so this is the way in from a phone.
   record outlives Mealie's "delete checked items". Home Assistant items count only when
   ticked from the Shopping tab, matched to a food by name or plural.
 - **Shopping**: the Mealie shopping list and Home Assistant's, merged into one list of
-  shoppable names for pasting into a supermarket search. Home Assistant items a Mealie item
-  already covers are crossed out. **Copy** puts the list on the clipboard. **Tick all
-  off** ticks exactly the items shown in both places; anything added since the page loaded
-  is left alone.
-  Forgot to tick off after a shop? Set **added since** to that shop's date: Mealie items
-  last added to before it move to a "probably bought already" group, drop out of the
-  export, and get their own **Tick off these** button. An item topped up by a later recipe
-  counts as new. Home Assistant items have no dates, so they always stay in the export. The
-  page shows when you last ticked off, as a reminder.
+  shoppable names for pasting into a supermarket search. Mealie items show their quantity
+  on screen, but the export is names only (supermarket searches get confused by
+  quantities). Home Assistant items a Mealie item already covers are crossed out. **Copy** puts the list on the clipboard and ticks off
+  exactly the items shown in both places (**Tick all off** does the same without copying);
+  anything added since the page loaded is left alone. Ticked items stay on screen under a
+  banner, so they can be copied again (or checked for quantities) when the supermarket's
+  sign-in overwrites the clipboard; they clear on **Reload** or a page reload.
 - **Discover**: finds well-rated BBC Good Food recipes to import. It uses Good Food's own
   search and filters (meal type, diet, minimum stars, time, cuisine, difficulty, sorted by
   most popular by default) and drops paywalled premium recipes. Each result's page is read

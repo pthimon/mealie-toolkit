@@ -362,14 +362,13 @@ def create_app(pipeline: Pipeline, worker, auth=None, goodfood=None) -> FastAPI:
     # -------------------------------------------------------------------- shopping
 
     @app.get("/ui/api/shopping")
-    def shopping_view(list_id: str | None = None, quantities: bool = False,
-                      since: str | None = None, user=Depends(auth)):
-        view = shopping.build(pipeline.mealie, ha, list_id, quantities, since)
+    def shopping_view(list_id: str | None = None, user=Depends(auth)):
+        view = shopping.build(pipeline.mealie, ha, list_id)
         try:
             bought.harvest(pipeline.mealie, pipeline.state)
         except Exception:
             log.exception("could not record ticked items as bought")
-        return {**view, "last_tick": pipeline.state.data.get("last_tick")}
+        return view
 
     @app.post("/ui/api/shopping/tick", dependencies=user_dep)
     def shopping_tick(body: TickIn, user=Depends(auth)):

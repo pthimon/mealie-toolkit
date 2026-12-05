@@ -11,6 +11,11 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def today():
+    """Today's date (UTC). A function so tests can pin it to their fixtures' dates."""
+    return datetime.now(timezone.utc).date()
+
+
 def parse_ts(s: str | None) -> datetime | None:
     if not s:
         return None
@@ -68,7 +73,7 @@ class State:
             return n
 
     def ticked(self) -> str:
-        """Record a shopping tick-off; the page shows it as a hint for `since`."""
+        """Record a shopping tick-off (Upcoming uses it to tell what was bought)."""
         with self.lock:
             self.data["last_tick"] = now_iso()
             self._save()
@@ -104,7 +109,7 @@ class State:
                                        "scale": e.get("scale")}
                 if e.get("slug") and e.get("scale"):
                     scales[e["slug"]] = e["scale"]
-            cutoff = (datetime.now(timezone.utc).date() - timedelta(days=keep_days)).isoformat()
+            cutoff = (today() - timedelta(days=keep_days)).isoformat()
             for k in [k for k, v in added.items() if (v.get("date") or "9999") < cutoff]:
                 del added[k]
             self._save()

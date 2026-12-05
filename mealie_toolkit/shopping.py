@@ -8,12 +8,6 @@ rest).
 
 Ticking takes the exact items the page showed, so anything added after it was loaded is
 left outstanding.
-
-`since` is for a shop that was never ticked off: Mealie items last added to before it are
-split out as "probably bought already", left out of the export, and can be ticked off on
-their own. "Last added to" is `updatedAt`, because Mealie merges a recipe's carrots into an
-existing carrots item and bumps it, so topped-up items correctly count as new. Home
-Assistant items carry no dates at all, so they are never split.
 """
 
 import logging
@@ -50,7 +44,8 @@ def _fmt_qty(q) -> str:
     return f"{q:g}" if q else ""
 
 
-def mealie_line(item: dict, quantities: bool) -> str:
+def mealie_line(item: dict) -> str:
+    """The shoppable name: what goes in the export (supermarket searches choke on quantities)."""
     food = item.get("food") or {}
     qty = item.get("quantity") or 0
     name = food.get("name")
@@ -58,36 +53,37 @@ def mealie_line(item: dict, quantities: bool) -> str:
         name = food["pluralName"]
     if not name:
         return (item.get("note") or "").strip()   # free-text item: the note is its name
-    if not quantities:
-        return name
+    return name
+
+
+def mealie_qty(item: dict) -> str:
+    """How much, e.g. "400 g" or "2": shown beside the name, never exported."""
+    qty = item.get("quantity") or 0
+    if not qty or not (item.get("food") or {}).get("name"):
+        return ""
     unit = item.get("unit") or {}
     uname = unit.get("name")
     if uname and qty > 1 and unit.get("pluralName"):
         uname = unit["pluralName"]
-    return " ".join([name] + ([_fmt_qty(qty) + (f" {uname}" if uname else "")] if qty else []))
+    return _fmt_qty(qty) + (f" {uname}" if uname else "")
 
 
-def build(mealie: Mealie, ha: HomeAssistant | None, list_id: str | None = None,
-          quantities: bool = False, since: str | None = None) -> dict:
+def build(mealie: Mealie, ha: HomeAssistant | None, list_id: str | None = None) -> dict:
     lists = mealie.shopping_lists()
     if not lists:
         return {"lists": [], "error": "no shopping lists in Mealie"}
     target = next((x for x in lists if x["id"] == list_id), lists[0])
     items = [i for i in (mealie.shopping_list(target["id"]).get("listItems") or [])
              if not i.get("checked")]
-    cutoff = parse_ts(since) if since else None
     m_rows, covered = [], set()
     for i in items:
-        line = mealie_line(i, quantities)
+        line = mealie_line(i)
         added = parse_ts(i.get("updatedAt") or i.get("createdAt"))
-        old = bool(cutoff and added and added < cutoff)
-        if i.get("food") and not old:
-            # only what is still to buy hides an HA duplicate: carrots bought at the forgotten
-            # shop must not swallow a newly added HA "carrot"
+        if i.get("food"):
             covered.add(norm(i["food"].get("name")))
         if line:
-            m_rows.append({"id": i["id"], "line": line,
-                           "added": added.isoformat() if added else None, "old": old,
+            m_rows.append({"id": i["id"], "line": line, "qty": mealie_qty(i),
+                           "added": added.isoformat() if added else None,
                            "detail": (i.get("display") or line).strip(),
                            "label": ((i.get("label") or {}).get("name")
                                      or ((i.get("food") or {}).get("label") or {}).get("name")
@@ -106,14 +102,14 @@ def build(mealie: Mealie, ha: HomeAssistant | None, list_id: str | None = None,
         except Exception as e:
             ha_error = f"could not reach Home Assistant: {type(e).__name__}"
             log.warning("home assistant: %s", e)
-    text = "\n".join([r["line"] for r in m_rows if not r["old"]]
+    text = "\n".join([r["line"] for r in m_rows]
                      + [r["line"] for r in h_rows if not r["duplicate"]])
     return {
         "lists": [{"id": x["id"], "name": x["name"]} for x in lists],
         "list": {"id": target["id"], "name": target["name"]},
         "mealie": sorted(m_rows, key=lambda r: (r["label"] or "~", r["line"].lower())),
         "ha": h_rows, "ha_enabled": bool(ha and ha.enabled), "ha_error": ha_error,
-        "text": text, "since": cutoff.isoformat() if cutoff else None,
+        "text": text,
     }
 
 

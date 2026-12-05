@@ -32,6 +32,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* else .row etc. (display: flex) override it */
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 15px/1.5 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: var(--primary); }
@@ -73,6 +74,7 @@ ul.items li { padding: 6px 0; border-bottom: 1px solid var(--line); display: fle
 ul.items li:last-child { border-bottom: 0; }
 ul.items li.dup { color: var(--muted); text-decoration: line-through; }
 .label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.qty { font-weight: 500; margin-left: 4px; }
 textarea, input[type=text], input[type=date], select { font: inherit; color: var(--text); background: var(--tint);
   border: 0; border-bottom: 1px solid var(--muted); border-radius: 4px 4px 0 0; padding: 8px 10px; width: 100%; }
 textarea:focus, input:focus, select:focus { outline: none; border-bottom: 2px solid var(--primary); }
@@ -87,6 +89,7 @@ pre { background: var(--code); border-radius: 4px; padding: 10px; overflow-x: au
 .note.warn { background: var(--warn-bg); color: var(--warn-text); }
 .note.bad { background: var(--bad-bg); color: var(--bad-text); }
 .note.info { background: var(--tint); color: var(--muted); }
+.note.ok { background: var(--add-bg); color: var(--add); }
 .chip { display: inline-flex; align-items: center; height: 24px; background: var(--accent); color: #fff; border-radius: 4px;
   padding: 0 8px; font-size: 12px; margin: 1px 2px 1px 0; white-space: nowrap; }
 .chip.quiet { background: var(--tint); color: var(--muted); }
@@ -248,24 +251,16 @@ ul.upc-meals a:hover { color: var(--primary); }
     <div class="panel">
       <div class="row">
         <select id="shop-list" style="width:auto"></select>
-        <label class="small"><input type="checkbox" id="shop-qty"> include quantities</label>
-        <label class="small row" style="gap:4px">added since
-          <input type="date" id="shop-since" style="width:auto;padding:4px 6px"></label>
-        <button class="btn small" id="shop-since-clear" hidden>clear</button>
         <span style="flex:1"></span>
         <button class="btn primary" id="shop-copy">Copy</button>
         <button class="btn" id="shop-tick">Tick all off</button>
       </div>
+      <div id="shop-ticked" class="note ok row" hidden><span id="shop-ticked-msg" style="flex:1"></span>
+        <button class="btn small" id="shop-reload">Reload</button></div>
       <div id="shop-status" class="small muted" style="margin-top:8px"></div>
-      <div id="shop-hint" class="small muted"></div>
     </div>
     <div class="grid2">
-      <div class="panel"><h2>Mealie <span class="muted small" id="shop-mcount"></span></h2><ul class="items" id="shop-mealie"></ul>
-        <div id="shop-old" hidden>
-          <h3 id="shop-old-title"></h3>
-          <ul class="items" id="shop-old-list" style="opacity:.6"></ul>
-          <button class="btn" id="shop-tick-old" style="margin-top:8px"></button>
-        </div></div>
+      <div class="panel"><h2>Mealie <span class="muted small" id="shop-mcount"></span></h2><ul class="items" id="shop-mealie"></ul></div>
       <div class="panel"><h2>Home Assistant <span class="muted small" id="shop-hcount"></span></h2>
         <div id="shop-ha-note"></div><ul class="items" id="shop-ha"></ul></div>
     </div>
@@ -846,81 +841,88 @@ $("#disc-import").addEventListener("click", async () => {
 
 // --------------------------------------------------------------------------- shopping
 let shop = null;
+// After a tick-off the list stays on screen (as it was just before the tick) so it can be
+// copied again or read for quantities; it clears on Reload or page load.
+let shopTicked = null;   // {msg, data}
+function shopQuery() {
+  const q = new URLSearchParams();
+  if ($("#shop-list").value) q.set("list_id", $("#shop-list").value);
+  return "shopping?" + q;
+}
 loaders.shopping = async () => {
   const status = $("#shop-status");
+  if (shopTicked) { renderShop(shopTicked.data); return; }
   status.textContent = "Loading…";
   try {
-    const q = new URLSearchParams({ quantities: $("#shop-qty").checked });
-    if ($("#shop-list").value) q.set("list_id", $("#shop-list").value);
-    // local midnight of the chosen day, so "since 2 Sep" means your 2 Sep, not UTC's
-    const sinceDay = $("#shop-since").value;
-    if (sinceDay) q.set("since", new Date(sinceDay + "T00:00").toISOString());
-    $("#shop-since-clear").hidden = !sinceDay;
-    shop = await api("shopping?" + q);
-    if (shop.error) { status.textContent = shop.error; return; }
-    $("#shop-list").replaceChildren(...shop.lists.map((l) => el("option", { value: l.id, selected: l.id === shop.list.id }, l.name)));
-    $("#shop-list").hidden = shop.lists.length < 2;
-    const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
-    const row = (i) => el("li", {}, el("span", {}, i.line),
-      el("span", { class: "label" }, [i.label, day(i.added)].filter(Boolean).join(" · ")));
-    const current = shop.mealie.filter((i) => !i.old), old = shop.mealie.filter((i) => i.old);
-    $("#shop-mealie").replaceChildren(...current.map(row));
-    $("#shop-mcount").textContent = `(${current.length})`;
-    $("#shop-old").hidden = !old.length;
-    if (old.length) {
-      $("#shop-old-title").textContent = `Added before ${day(shop.since)}: probably bought already (${old.length})`;
-      $("#shop-old-list").replaceChildren(...old.map(row));
-      $("#shop-tick-old").textContent = `Tick off these ${old.length}`;
-      $("#shop-tick-old").disabled = false;
-    }
-    $("#shop-hint").textContent = shop.last_tick
-      ? `Last ticked off from this page: ${new Date(shop.last_tick).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. ` +
-        "Forgot to tick after a shop? Set \"added since\" to that shop's date." : "";
-    $("#shop-ha").replaceChildren(...shop.ha.map((i) => el("li", { class: i.duplicate ? "dup" : "" }, i.line)));
-    $("#shop-hcount").textContent = shop.ha_enabled ? `(${shop.ha.length})` : "";
-    $("#shop-ha-note").replaceChildren(
-      !shop.ha_enabled ? el("div", { class: "note info" }, "Home Assistant is not configured (HA_URL / HA_TOKEN).")
-      : shop.ha_error ? el("div", { class: "note warn" }, shop.ha_error) : "");
-    $("#shop-text").value = shop.text;
-    const n = shop.text ? shop.text.split("\n").length : 0;
-    status.textContent = `${shop.list.name}: ${n} line${n === 1 ? "" : "s"} to buy`;
-    $("#shop-copy").disabled = !n;
-    $("#shop-tick").disabled = !(shop.mealie.length || shop.ha.length);
+    const data = await api(shopQuery());
+    if (data.error) { status.textContent = data.error; return; }
+    renderShop(data);
   } catch (e) { status.textContent = e.message; }
 };
-$("#shop-qty").addEventListener("change", loaders.shopping);
-$("#shop-since").addEventListener("change", loaders.shopping);
-$("#shop-since-clear").addEventListener("click", () => { $("#shop-since").value = ""; loaders.shopping(); });
-$("#shop-tick-old").addEventListener("click", async () => {
-  const old = shop.mealie.filter((i) => i.old);
-  if (!confirm(`Tick off the ${old.length} Mealie item${old.length === 1 ? "" : "s"} added before ${$("#shop-since").value}?\n` +
-               "Home Assistant items have no dates, so they are left alone.")) return;
-  $("#shop-tick-old").disabled = true;
-  try {
-    const r = await api("shopping/tick", { method: "POST", body: { list_id: shop.list.id, mealie_ids: old.map((i) => i.id), ha_ids: [] } });
-    await loaders.shopping();
-    $("#shop-status").textContent = `Ticked off ${r.mealie} older item${r.mealie === 1 ? "" : "s"} in Mealie.`;
-  } catch (e) { $("#shop-status").textContent = e.message; $("#shop-tick-old").disabled = false; }
-});
+function renderShop(data) {
+  shop = data;
+  const status = $("#shop-status"), frozen = !!shopTicked;
+  $("#shop-list").replaceChildren(...shop.lists.map((l) => el("option", { value: l.id, selected: l.id === shop.list.id }, l.name)));
+  $("#shop-list").hidden = shop.lists.length < 2;
+  const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
+  const row = (i) => el("li", {}, el("span", {}, i.line, i.qty ? el("b", { class: "qty" }, " " + i.qty) : ""),
+    el("span", { class: "label" }, [i.label, day(i.added)].filter(Boolean).join(" · ")));
+  $("#shop-mealie").replaceChildren(...shop.mealie.map(row));
+  $("#shop-mcount").textContent = `(${shop.mealie.length})`;
+  $("#shop-ha").replaceChildren(...shop.ha.map((i) => el("li", { class: i.duplicate ? "dup" : "" }, i.line)));
+  $("#shop-hcount").textContent = shop.ha_enabled ? `(${shop.ha.length})` : "";
+  $("#shop-ha-note").replaceChildren(
+    !shop.ha_enabled ? el("div", { class: "note info" }, "Home Assistant is not configured (HA_URL / HA_TOKEN).")
+    : shop.ha_error ? el("div", { class: "note warn" }, shop.ha_error) : "");
+  $("#shop-text").value = shop.text;
+  const n = shop.text ? shop.text.split("\n").length : 0;
+  $("#shop-copy").disabled = !n;
+  $("#shop-tick").disabled = frozen || !(shop.mealie.length || shop.ha.length);
+  $("#shop-tick").textContent = frozen ? "Ticked off" : "Tick all off";
+  $("#shop-list").disabled = frozen;
+  $("#shop-ticked").hidden = !frozen;
+  if (frozen) {
+    $("#shop-ticked-msg").textContent = shopTicked.msg;
+    status.textContent = `${shop.list.name}: ${n} line${n === 1 ? "" : "s"}, kept on screen until you reload`;
+  } else status.textContent = `${shop.list.name}: ${n} line${n === 1 ? "" : "s"} to buy`;
+}
+// Tick off everything shown, keeping it on screen (once ticked the server no longer returns
+// these items, so the page holds on to what it last loaded).
+async function tickShown() {
+  const snap = shop;
+  const r = await api("shopping/tick", { method: "POST", body: {
+    list_id: snap.list.id, mealie_ids: snap.mealie.map((i) => i.id), ha_ids: snap.ha.map((i) => i.id) } });
+  const at = new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  let msg = `✓ Ticked off at ${at}: ${r.mealie} in Mealie` + (snap.ha_enabled ? `, ${r.ha} in Home Assistant` : "") + ".";
+  if (r.ha_failed.length) msg += ` Home Assistant refused ${r.ha_failed.length}.`;
+  msg += " They stay here to copy again until you reload.";
+  shopTicked = { msg, data: snap };
+  renderShop(snap);
+}
+$("#shop-reload").addEventListener("click", () => { shopTicked = null; loaders.shopping(); });
 $("#shop-list").addEventListener("change", loaders.shopping);
+// Copying ticks the shown items off straight away (the order is as good as placed), so
+// there is no coming back afterwards to do it; the list stays visible for re-copying.
 $("#shop-copy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(shop.text + "\n"); }
   catch { $("#shop-text").select(); document.execCommand("copy"); }
-  $("#shop-status").textContent = "Copied to the clipboard. Tick it all off once the order is in.";
+  if (shopTicked || !(shop.mealie.length || shop.ha.length)) {
+    $("#shop-status").textContent = "Copied to the clipboard again.";
+    return;
+  }
+  $("#shop-copy").disabled = true;
+  $("#shop-status").textContent = "Copied to the clipboard. Ticking off…";
+  try { await tickShown(); $("#shop-status").textContent = "Copied to the clipboard and ticked off."; }
+  catch (e) { $("#shop-status").textContent = "Copied, but ticking off failed: " + e.message; }
+  finally { $("#shop-copy").disabled = !shop.text; }
 });
 $("#shop-tick").addEventListener("click", async () => {
   const m = shop.mealie.length, h = shop.ha.length;
   if (!confirm(`Tick off ${m} Mealie item${m === 1 ? "" : "s"} and ${h} Home Assistant item${h === 1 ? "" : "s"}?\n` +
                "Only the items shown here; anything added since this page loaded is left alone.")) return;
   $("#shop-tick").disabled = true;
-  try {
-    const r = await api("shopping/tick", { method: "POST", body: {
-      list_id: shop.list.id, mealie_ids: shop.mealie.map((i) => i.id), ha_ids: shop.ha.map((i) => i.id) } });
-    await loaders.shopping();
-    let msg = `Ticked off ${r.mealie} in Mealie and ${r.ha} in Home Assistant.`;
-    if (r.ha_failed.length) msg += ` Home Assistant refused ${r.ha_failed.length}.`;
-    $("#shop-status").textContent = msg;
-  } catch (e) { $("#shop-status").textContent = e.message; $("#shop-tick").disabled = false; }
+  try { await tickShown(); }
+  catch (e) { $("#shop-status").textContent = e.message; $("#shop-tick").disabled = false; }
 });
 
 // ----------------------------------------------------------------------------- review
